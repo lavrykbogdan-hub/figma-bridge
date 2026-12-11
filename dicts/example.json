@@ -1,0 +1,91 @@
+{
+  "client": "Example",
+  "source": "PL",
+  "note": "Приклад словника. Ключ це рядок оригіналу в макеті; one — однорядковий варіант, two — верстка у два рядки. Промокод не перекладається ніколи. Кінцевий пробіл у ключі значущий: він тримає відступ до сусіднього шару.",
+  "exclude": [
+    "design"
+  ],
+  "languages": {
+    "EN": {
+      "Rabat 20%": {
+        "one": "Save 20%"
+      },
+      "Rabat": {
+        "one": "Discount"
+      },
+      "20%": {
+        "one": "20%"
+      },
+      "UŻYJ KODU": {
+        "one": "USE CODE"
+      },
+      "\"WIOSNA\"": {
+        "one": "\"WIOSNA\""
+      },
+      "TWOJA OFERTA KAŻDEGO DNIA": {
+        "one": "YOUR DEAL EVERY DAY",
+        "two": "YOUR DEAL\nEVERY DAY"
+      },
+      "ODBIERZ RABAT": {
+        "one": "GET DISCOUNT"
+      },
+      "RABAT 20% + UŻYJ KODU ": {
+        "one": "SAVE 20% + USE CODE "
+      }
+    },
+    "HU": {
+      "Rabat 20%": {
+        "one": "Kedvezmény 20%"
+      },
+      "Rabat": {
+        "one": "Kedvezmény"
+      },
+      "20%": {
+        "one": "20%"
+      },
+      "UŻYJ KODU": {
+        "one": "HASZNÁLD A KÓDOT"
+      },
+      "\"WIOSNA\"": {
+        "one": "\"WIOSNA\""
+      },
+      "TWOJA OFERTA KAŻDEGO DNIA": {
+        "one": "NAPI AJÁNLATOD",
+        "two": "NAPI\nAJÁNLATOD"
+      },
+      "ODBIERZ RABAT": {
+        "one": "KÉREM A KEDVEZMÉNYT"
+      },
+      "RABAT 20% + UŻYJ KODU ": {
+        "one": "KEDVEZMÉNY 20% + KÓD "
+      }
+    },
+    "DE": {
+      "Rabat 20%": {
+        "one": "Rabatt 20%"
+      },
+      "Rabat": {
+        "one": "Rabatt"
+      },
+      "20%": {
+        "one": "20%"
+      },
+      "UŻYJ KODU": {
+        "one": "CODE NUTZEN"
+      },
+      "\"WIOSNA\"": {
+        "one": "\"WIOSNA\""
+      },
+      "TWOJA OFERTA KAŻDEGO DNIA": {
+        "one": "DEIN ANGEBOT JEDEN TAG",
+        "two": "DEIN ANGEBOT\nJEDEN TAG"
+      },
+      "ODBIERZ RABAT": {
+        "one": "RABATT HOLEN"
+      },
+      "RABAT 20% + UŻYJ KODU ": {
+        "one": "RABATT 20% + CODE "
+      }
+    }
+  }
+}

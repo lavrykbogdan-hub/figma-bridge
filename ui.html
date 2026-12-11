@@ -1,0 +1,488 @@
+<style>
+  body { font: 12px/1.45 -apple-system, "Segoe UI", sans-serif; margin: 0; padding: 12px; color: #111; }
+  h3 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: #666; }
+  .row { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+  button { font: inherit; padding: 6px 10px; border: 1px solid #d0d0d0; border-radius: 6px; background: #fff; cursor: pointer; }
+  button.primary { background: #0d99ff; border-color: #0d99ff; color: #fff; }
+  input, textarea { font: inherit; border: 1px solid #d0d0d0; border-radius: 6px; padding: 6px 8px; width: 100%; box-sizing: border-box; }
+  textarea { font: 11px/1.4 ui-monospace, Menlo, monospace; resize: vertical; }
+  hr { border: 0; border-top: 1px solid #eee; margin: 12px 0; }
+  #log { white-space: pre-wrap; font: 11px/1.4 ui-monospace, Menlo, monospace;
+         background: #f7f7f7; border: 1px solid #eee; border-radius: 6px;
+         padding: 8px; height: 200px; overflow: auto; }
+  .warn { color: #b35c00; } .err { color: #c00; } .ok { color: #0a7a2f; } .dim { color: #888; }
+</style>
+
+<h3>Місток</h3>
+<div class="row">
+  <button id="bridge" class="primary">Відключитись</button>
+  <span id="bridgeState" class="dim">підключаюсь…</span>
+</div>
+<div class="row">
+  <input id="token" type="password" placeholder="ключ із out/.bridge-token" autocomplete="off">
+  <button id="saveToken">Зберегти ключ</button>
+
+  <label style="display:block;margin-top:10px;font-size:11px;opacity:.85">
+    <input type="checkbox" id="cp" checked>
+    зберігати точку відновлення перед першою правкою
+  </label>
+</div>
+
+<hr>
+
+<h3>Команда</h3>
+<div class="row">
+  <textarea id="cmd" rows="4" placeholder='{"op":"inventory"}'></textarea>
+</div>
+<div class="row">
+  <button id="run" class="primary">Виконати</button>
+  <button data-op='{"op":"ping"}'>ping</button>
+  <button data-op='{"op":"ops"}'>перелік команд</button>
+  <button data-op='{"op":"pages"}'>сторінки</button>
+  <button data-op='{"op":"inventory"}'>інвентаризація</button>
+  <button data-op='{"op":"export","scale":1}'>експорт</button>
+</div>
+
+<hr>
+<div id="log">Плагін працює з тією сторінкою, що зараз відкрита.
+Команди приходять від містка або з поля вище.</div>
+
+<script>
+  var logEl = document.getElementById('log');
+  function log(text, cls) {
+    var span = document.createElement('span');
+    if (cls) span.className = cls;
+    span.textContent = text + '\n';
+    logEl.appendChild(span);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  function clear() { logEl.textContent = ''; }
+  function send(msg) { parent.postMessage({ pluginMessage: msg }, '*'); }
+
+  // Відкат зростає з кожною поспіль невдачею і скидається першою вдалою
+  // відповіддю. Захищає і місток, і лог від навального опитування.
+  var failStreak = 0;
+  var bridgeFound = null;
+  var runaway = {};      // команди, за якими перестали чекати, але вони живі
+  var lastProbeError = '';  // чому не вдалось знайти місток на останній спробі
+
+  // Той самий HMAC-SHA256, що й на боці містка, але власною реалізацією.
+  // crypto.subtle у пісочниці плагіна недоступний (вікно живе в iframe з
+  // непрозорим походженням, тобто поза захищеним контекстом), і звертання до
+  // нього падало ДО першого запиту — місток не бачив навіть спроби.
+  function sha256Bytes(bytes) {
+    var K = [
+      0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+      0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+      0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+      0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+      0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+      0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+      0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+      0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+    var H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
+             0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+    var len = bytes.length;
+    var withPad = new Uint8Array(((len + 9 + 63) >> 6) << 6);
+    withPad.set(bytes);
+    withPad[len] = 0x80;
+    var bits = len * 8;
+    for (var i = 0; i < 4; i++) withPad[withPad.length - 1 - i] = (bits >>> (8 * i)) & 0xFF;
+
+    var w = new Array(64);
+    function rr(x, n) { return (x >>> n) | (x << (32 - n)); }
+    for (var off = 0; off < withPad.length; off += 64) {
+      for (var t = 0; t < 16; t++) {
+        w[t] = (withPad[off + t * 4] << 24) | (withPad[off + t * 4 + 1] << 16) |
+               (withPad[off + t * 4 + 2] << 8) | withPad[off + t * 4 + 3];
+      }
+      for (var t2 = 16; t2 < 64; t2++) {
+        var s0 = rr(w[t2 - 15], 7) ^ rr(w[t2 - 15], 18) ^ (w[t2 - 15] >>> 3);
+        var s1 = rr(w[t2 - 2], 17) ^ rr(w[t2 - 2], 19) ^ (w[t2 - 2] >>> 10);
+        w[t2] = (w[t2 - 16] + s0 + w[t2 - 7] + s1) | 0;
+      }
+      var a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+      for (var t3 = 0; t3 < 64; t3++) {
+        var S1 = rr(e, 6) ^ rr(e, 11) ^ rr(e, 25);
+        var ch = (e & f) ^ (~e & g);
+        var temp1 = (h + S1 + ch + K[t3] + w[t3]) | 0;
+        var S0 = rr(a, 2) ^ rr(a, 13) ^ rr(a, 22);
+        var maj = (a & b) ^ (a & c) ^ (b & c);
+        var temp2 = (S0 + maj) | 0;
+        h = g; g = f; f = e; e = (d + temp1) | 0;
+        d = c; c = b; b = a; a = (temp1 + temp2) | 0;
+      }
+      H[0] = (H[0] + a) | 0; H[1] = (H[1] + b) | 0; H[2] = (H[2] + c) | 0; H[3] = (H[3] + d) | 0;
+      H[4] = (H[4] + e) | 0; H[5] = (H[5] + f) | 0; H[6] = (H[6] + g) | 0; H[7] = (H[7] + h) | 0;
+    }
+    var out = new Uint8Array(32);
+    for (var j = 0; j < 8; j++) {
+      out[j * 4] = (H[j] >>> 24) & 0xFF; out[j * 4 + 1] = (H[j] >>> 16) & 0xFF;
+      out[j * 4 + 2] = (H[j] >>> 8) & 0xFF; out[j * 4 + 3] = H[j] & 0xFF;
+    }
+    return out;
+  }
+
+  function utf8(str) {
+    var out = [];
+    for (var i = 0; i < str.length; i++) {
+      var c = str.charCodeAt(i);
+      if (c < 0x80) out.push(c);
+      else if (c < 0x800) out.push(0xC0 | (c >> 6), 0x80 | (c & 63));
+      else if (c < 0xD800 || c >= 0xE000) out.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+      else {
+        i++;
+        var cp = 0x10000 + (((c & 0x3FF) << 10) | (str.charCodeAt(i) & 0x3FF));
+        out.push(0xF0 | (cp >> 18), 0x80 | ((cp >> 12) & 63), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63));
+      }
+    }
+    return new Uint8Array(out);
+  }
+
+  function hmac(key, message) {
+    var kb = utf8(key);
+    if (kb.length > 64) kb = sha256Bytes(kb);
+    var pad = new Uint8Array(64);
+    pad.set(kb);
+    var inner = new Uint8Array(64), outer = new Uint8Array(64);
+    for (var i = 0; i < 64; i++) { inner[i] = pad[i] ^ 0x36; outer[i] = pad[i] ^ 0x5c; }
+    var mb = utf8(message);
+    var a = new Uint8Array(64 + mb.length);
+    a.set(inner); a.set(mb, 64);
+    var ih = sha256Bytes(a);
+    var b = new Uint8Array(64 + 32);
+    b.set(outer); b.set(ih, 64);
+    var oh = sha256Bytes(b);
+    var hex = '';
+    for (var j = 0; j < oh.length; j++) hex += ('0' + oh[j].toString(16)).slice(-2);
+    return hex;
+  }
+  function backoff() {
+    failStreak++;
+    var wait = Math.min(15000, 1000 * Math.pow(2, Math.min(failStreak - 1, 4)));
+    return new Promise(function (x) { setTimeout(x, wait); });
+  }
+
+  // --- ключ доступу ---
+  // Місток вимагає ключ на всіх шляхах, інакше будь-який інший процес на машині
+  // міг би забрати команду з черги або підсунути свою відповідь.
+  // Порт може бути змінений через FIGMA_BRIDGE_PORT. Маніфест Figma не приймає
+  // підстановок, тому дозволено діапазон, а робочий порт плагін дізнається
+  // сам: пробує збережений, потім типовий.
+  var PORTS = [8787, 8788, 8789, 8790];
+  var BRIDGE = 'http://localhost:' + PORTS[0];
+
+  // Знайти, на якому з дозволених портів справді слухає місток. Без цього
+  // зміна FIGMA_BRIDGE_PORT тихо ламала плагін: він стукав у 8787, місток
+  // слухав інший, команди протухали в черзі без жодного пояснення.
+  async function findBridge() {
+    for (var i = 0; i < PORTS.length; i++) {
+      var candidate = 'http://localhost:' + PORTS[i];
+      try {
+        // Назва служби лежить у відкритому коді, тож самої її мало: чужий
+        // процес просто повторив би цей рядок і отримав ключ доступу до
+        // відкритого файлу. Тому просимо ДОКАЗ володіння ключем: підпис
+        // випадкового числа. Не знаючи ключа, підробити його не можна.
+        // Без ключа перевірити доказ нічим, тож і шукати місток ще рано:
+        // гілка fail-open віддавала б ключ першому, хто відповів.
+        if (!token) continue;
+        var nonce = String(Math.floor(Math.random() * 1e16)) + '-' + Date.now();
+        // Спершу доводимо своє знання ключа, і лише тоді просимо зустрічний
+        // доказ. Просити підпис просто так означало б зробити з містка
+        // оракула, який підписує будь-що будь-кому.
+        var claim = hmac(token, nonce);
+        var r = await fetch(candidate + '/health?nonce=' + encodeURIComponent(nonce) +
+                            '&claim=' + encodeURIComponent(claim));
+        if (!r.ok) continue;
+        var body = await r.json();
+        if (!body || body.service !== 'figma-bridge' || !body.proof) continue;
+        if (body.proof !== hmac(token, nonce + '|' + PORTS[i] + '|назустріч')) continue;
+        BRIDGE = candidate;
+        return PORTS[i];
+      } catch (e) {
+        lastProbeError = candidate + ': ' + String(e && e.message ? e.message : e);
+      }
+    }
+    return null;
+  }
+  var token = '';
+  var tokenInput = document.getElementById('token');
+
+  send({ type: 'load-token' });
+
+  document.getElementById('saveToken').onclick = function () {
+    token = tokenInput.value.trim();
+    send({ type: 'save-token', token: token });
+    log('Ключ збережено.', 'ok');
+  };
+
+  function headers(extra) {
+    var h = extra || {};
+    h['x-bridge-token'] = token;
+    return h;
+  }
+
+  // --- цикл опитування містка ---
+  var bridgeOn = true;
+  var loopRunning = false;
+  var pending = {};
+  var stateEl = document.getElementById('bridgeState');
+  var bridgeBtn = document.getElementById('bridge');
+
+  function setState(text, cls) { stateEl.textContent = text; stateEl.className = cls || 'dim'; }
+
+  bridgeBtn.onclick = function () {
+    bridgeOn = !bridgeOn;
+    bridgeBtn.textContent = bridgeOn ? 'Відключитись' : 'Підключитись';
+    if (bridgeOn) { setState('слухаю…', 'ok'); if (!loopRunning) loop(); }
+    else setState('не підключено');
+  };
+
+  function runInDocument(op, requestId) {
+    return new Promise(function (resolve) {
+      pending[requestId] = resolve;
+      send({ type: 'rpc', op: op, requestId: requestId });
+    });
+  }
+
+  async function loop() {
+    if (loopRunning) return;
+    loopRunning = true;
+    try { await pollLoop(); } finally { loopRunning = false; }
+  }
+
+  async function pollLoop() {
+    while (bridgeOn) {
+      // `let`, не `var`: таймер стелі читає цю змінну В МОМЕНТ спрацювання.
+      // Зі спільною прив'язкою таймер давно завершеної команди через 10 хвилин
+      // діставав ПОТОЧНУ команду і знімав з обліку живу роботу.
+      let job = null;
+      try {
+        if (!bridgeFound) {
+          if (!token) {
+            setState('встав ключ із out/.bridge-token і натисни «Зберегти ключ»', 'warn');
+            await new Promise(function (x) { setTimeout(x, 1000); });
+            continue;
+          }
+          lastProbeError = '';
+          bridgeFound = await findBridge();
+          if (!bridgeFound) {
+            if (lastProbeError) log('пошук містка: ' + lastProbeError, 'err');
+            setState(lastProbeError
+              ? 'містка немає: ' + lastProbeError
+              : 'місток є, але не довів, що знає ключ — перевір ключ у полі вище', 'err');
+            await backoff();
+            continue;
+          }
+          setState('місток на порту ' + bridgeFound, 'ok');
+        }
+        var r = await fetch(BRIDGE + '/poll', { headers: headers() });
+        if (r.status === 401) {
+          setState('місток не приймає ключ', 'err');
+          await backoff();
+          continue;
+        }
+        if (r.status !== 200) {
+          // Будь-яка інша відповідь (403, 404, 500) не має requestId, і без
+          // паузи цикл крутився б на повній швидкості: у логах попередньої
+          // версії це дало понад чотириста тисяч запитів за одинадцять хвилин.
+          setState('місток відповів ' + r.status, 'err');
+          await backoff();
+          continue;
+        }
+        job = await r.json();
+        failStreak = 0;
+      } catch (e) {
+        bridgeFound = null;   // наступний оберт перешукає порт
+        // Загальне «містка немає» ховало причину: адреса недосяжна, ключ не
+        // збігся, Figma заблокувала домен — усе виглядало однаково.
+        var why = String(e && e.message ? e.message : e);
+        setState('немає звʼязку: ' + why, 'err');
+        log('запит до ' + BRIDGE + ' не вдався: ' + why, 'err');
+        await backoff();
+        continue;
+      }
+
+      // Порожня відповідь це нормальне завершення довгого опитування,
+      // а не помилка: одразу питаємо знову.
+      if (!job || !job.requestId) { setState('слухаю…', 'ok'); continue; }
+
+      setState('виконую ' + (job.op || '?'), 'warn');
+      // Довгий batch інакше йде у повній тиші, і збоку не видно, чи щось руха
+      var ticker = setInterval(function () {
+        send({ type: 'progress' });
+      }, 3000);
+      var raceTimer = null;
+      var answer;
+      try {
+        // Без стелі один завислий виклик спиняв опитування назавжди, і збоку
+        // це виглядало як «плагін мовчить» без жодної причини.
+        answer = await Promise.race([
+          runInDocument(job, job.requestId),
+          new Promise(function (_, rej) {
+            raceTimer = setTimeout(function () {
+              // Очікувача знімаємо, але плагін ПРОДОВЖУЄ правити документ:
+              // казати просто «помилка» означало б, що нічого не сталось.
+              // Пізню відповідь теж не викидаємо — вона доїде на /result.
+              runaway[job.requestId] = true;
+              // Без цього перша гілка onmessage завжди перехоплювала
+              // відповідь і виходила, а сама гілка runaway лишалась мертвим
+              // кодом: успішно завершена робота тихо викидалась.
+              delete pending[job.requestId];
+              rej(new Error('Операція не завершилась за 10 хвилин. Стан НЕВІДОМИЙ: ' +
+                            'плагін може досі правити документ. Не повторюй команду ' +
+                            'наосліп — перевір файл або відкоти до точки відновлення.'));
+            }, 600000);
+          })
+        ]);
+      }
+      catch (e) { answer = { ok: false, error: String(e && e.message ? e.message : e) }; }
+      // Таймер стелі знімаємо разом з тикером: інакше після швидкої команди
+      // він ще 10 хвилин чекає, щоб позначити runaway вже відданій відповіді.
+      finally { clearInterval(ticker); clearTimeout(raceTimer); }
+
+      // Байти йдуть окремим каналом, щоб не роздувати JSON. Файли вивантажуємо
+      // паралельно — між ними немає залежностей, а латентність у кожного своя.
+      if (answer.ok && answer.binary && answer.binary.length) {
+        // Паралельно, але не всі одразу: десятки великих PNG у польоті
+        // тримали б у пам'яті стільки ж копій, скільки файлів.
+        var saved = [];
+        var LANES = 4;
+        for (var i = 0; i < answer.binary.length; i += LANES) {
+          var chunk = answer.binary.slice(i, i + LANES);
+          var part = await Promise.all(chunk.map(function (f) {
+            return fetch(BRIDGE + '/file?name=' + encodeURIComponent(f.name), {
+              method: 'POST', headers: headers(), body: new Blob([f.bytes])
+            }).then(function (up) { return up.json(); })
+              .then(function (info) {
+                // Відповідь 400 чи 500 не є reject для fetch, тож раніше
+                // info.error просто губився, а команда лишалась «успішною» —
+                // при тому, що файлу на диску немає.
+                if (!info || info.ok !== true) {
+                  return { name: f.name, error: (info && info.error) || 'місток не прийняв файл' };
+                }
+                return { name: f.name, path: info.path, bytes: info.bytes };
+              })
+              .catch(function (e) { return { name: f.name, error: String(e) }; });
+          }));
+          for (var p = 0; p < part.length; p++) saved.push(part[p]);
+        }
+        answer.data = answer.data || {};
+        answer.data.saved = saved;
+        // Звірка «віддано стільки — збережено стільки»: без неї частковий
+        // провал вивантаження виглядав як повний успіх.
+        var lost = saved.filter(function (x) { return !!x.error; });
+        if (lost.length) {
+          answer.ok = false;
+          answer.error = 'Не збереглось файлів: ' + lost.length + ' з ' + saved.length +
+                         '. Перший: ' + lost[0].name + ' — ' + lost[0].error;
+          answer.partial = { saved: saved.length - lost.length, failed: lost };
+        }
+        delete answer.binary;
+      }
+
+      try {
+        var sent = await fetch(BRIDGE + '/result', {
+          method: 'POST',
+          headers: headers({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            requestId: job.requestId, ok: !!answer.ok,
+            data: answer.data, error: answer.error || null,
+            partial: answer.partial || null
+          })
+        });
+        // Той самий недогляд, що вже полагодили для /file: відповідь 401 чи
+        // 500 не є reject для fetch, тож дорога робота тихо зникала, а той,
+        // хто чекає, доходив до таймауту без жодного пояснення.
+        if (!sent.ok) {
+          log('місток не прийняв результат (' + sent.status + ') — робота виконана, ' +
+              'але відповідь не доїхала', 'err');
+          setState('місток не прийняв результат: ' + sent.status, 'err');
+          if (sent.status === 401) bridgeFound = null;   // ключ застарів — шукаємо наново
+        }
+      } catch (e) {
+        log('не зміг віддати результат містку: ' + e, 'err');
+      }
+      setState('слухаю…', 'ok');
+    }
+  }
+
+  // --- ручний запуск команди прямо з плагіна ---
+  var manualId = 0;
+  function runManual(text) {
+    var op;
+    try { op = JSON.parse(text); }
+    catch (e) { log('Це не JSON: ' + e.message, 'err'); return; }
+    clear();
+    log('→ ' + JSON.stringify(op));
+    runInDocument(op, 'ui-' + (++manualId)).then(function (answer) {
+      if (!answer.ok) { log('помилка: ' + answer.error, 'err'); return; }
+      if (answer.binary && answer.binary.length) {
+        log('файлів: ' + answer.binary.length + ' (вивантаження доступне лише через місток)', 'warn');
+      }
+      log(JSON.stringify(answer.data, null, 2));
+    });
+  }
+
+  document.getElementById('run').onclick = function () {
+    runManual(document.getElementById('cmd').value);
+  };
+  var quick = document.querySelectorAll('button[data-op]');
+  for (var q = 0; q < quick.length; q++) {
+    quick[q].onclick = function () {
+      document.getElementById('cmd').value = this.getAttribute('data-op');
+      runManual(this.getAttribute('data-op'));
+    };
+  }
+
+  // Лічильник виконаних під-операцій пересилаємо містку, щоб його було видно
+  // збоку через /health, поки команда ще в роботі.
+  function relayProgress(p) {
+    if (!p) return;
+    fetch(BRIDGE + '/progress', {
+      method: 'POST', headers: headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(p)
+    }).then(function (r) {
+      // Прогрес не критичний, але мовчазна відмова тут ховає застарілий ключ.
+      if (!r.ok && r.status === 401) bridgeFound = null;
+    }).catch(function () {});
+  }
+
+  var cpBox = document.getElementById('cp');
+  if (cpBox) {
+    cpBox.onchange = function () { send({ type: 'checkpoints', on: cpBox.checked }); };
+  }
+
+  onmessage = function (event) {
+    var msg = event.data && event.data.pluginMessage;
+    if (!msg || typeof msg !== 'object') return;
+
+    if (msg.type === 'rpc-done') {
+      var resolve = pending[msg.requestId];
+      if (resolve) { delete pending[msg.requestId]; resolve(msg); return; }
+      // Відповідь на команду, за якою вже перестали чекати. Дорога робота
+      // не має пропадати: місток збереже її як запізнілу.
+      if (runaway[msg.requestId]) {
+        delete runaway[msg.requestId];
+        fetch(BRIDGE + '/result', {
+          method: 'POST', headers: headers({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ requestId: msg.requestId, ok: !!msg.ok,
+                                 data: msg.data, error: msg.error || null,
+                                 partial: msg.partial || null, late: true })
+        }).catch(function () {});
+      }
+      return;
+    }
+    if (msg.type === 'progress') { relayProgress(msg.progress); return; }
+    if (msg.type === 'token') {
+      token = msg.token || '';
+      tokenInput.value = token;
+      bridgeFound = null;      // з новим ключем шукаємо місток наново
+      return;
+    }
+    if (msg.type === 'error') log(msg.message, 'err');
+  };
+
+  setState('підключаюсь…', 'warn');
+  loop();
+</script>

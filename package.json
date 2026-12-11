@@ -1,0 +1,21 @@
+{
+  "name": "figma-bridge",
+  "version": "2.0.0",
+  "description": "Програмний доступ до відкритого файлу Figma: плагін, локальний місток і MCP-обгортка",
+  "type": "module",
+  "main": "mcp-server.mjs",
+  "bin": {
+    "figma-bridge": "mcp-server.mjs",
+    "fig": "fig.mjs"
+  },
+  "scripts": {
+    "test": "rc=0; for f in plugin ops dicts bridge mcp e2e; do node tests/test_figma_$f.mjs || rc=1; done; node tests/test_prelude.mjs || rc=1; exit $rc",
+    "bridge": "node bridge.mjs",
+    "mutation": "node tests/mutation.mjs",
+    "reads": "node tests/bench_reads.mjs code.js замір"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}

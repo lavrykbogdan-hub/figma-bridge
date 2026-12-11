@@ -1,0 +1,22 @@
+{
+  "name": "Figma Bridge",
+  "id": "figma-bridge-local",
+  "api": "1.0.0",
+  "main": "code.js",
+  "ui": "ui.html",
+  "editorType": [
+    "figma"
+  ],
+  "networkAccess": {
+    "allowedDomains": [
+      "http://localhost:8787",
+      "http://localhost:8788",
+      "http://localhost:8789",
+      "http://localhost:8790"
+    ],
+    "reasoning": "Локальний місток на власній машині: приймає команди на правку макетів і забирає вивантажені картинки. Кілька портів на випадок, якщо типовий зайнятий. Жодних зовнішніх адрес."
+  },
+  "permissions": [
+    "teamlibrary"
+  ]
+}
