@@ -14,6 +14,7 @@
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHmac, randomBytes } from 'node:crypto';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.FIGMA_BRIDGE_PORT || 8787;
@@ -65,14 +66,45 @@ if (typeof op.dict === 'string') {
   if (op.exclude === undefined && cfg.exclude) op.exclude = cfg.exclude;
 }
 
+// Те саме взаємне рукостискання, що й у вікні плагіна та MCP-обгортці: ключ
+// їде лише тому, хто довів, що вже його знає. Інакше ключ і тіло команди
+// отримав би будь-який процес, що зайняв порт раніше за місток.
+async function proveBridge(key) {
+  const nonce = randomBytes(16).toString('hex') + '-' + Date.now();
+  const claim = createHmac('sha256', key).update(nonce).digest('hex');
+  const res = await fetch(BASE + '/health?nonce=' + encodeURIComponent(nonce) +
+                          '&claim=' + encodeURIComponent(claim));
+  const body = await res.json();
+  const want = createHmac('sha256', key).update(nonce + '|' + PORT + '|назустріч').digest('hex');
+  return !!body && body.service === 'figma-bridge' && body.proof === want;
+}
+
 async function main() {
+  const key = token();
+  if (!key) {
+    console.error('Немає ключа містка: запусти bridge.mjs, він створить ' + TOKEN_FILE);
+    process.exit(1);
+  }
+  let proven;
+  try { proven = await proveBridge(key); }
+  catch {
+    console.error('Місток не запущено. Виконай: node bridge.mjs');
+    process.exit(1);
+  }
+  if (!proven) {
+    console.error('На порту ' + PORT + ' відповідає не наш місток: він не довів, що знає ключ. ' +
+                  'Ключ і команду туди не надсилаю. Якщо це твій місток, ключ у ' + TOKEN_FILE +
+                  ' застарів: перезапусти bridge.mjs.');
+    process.exit(1);
+  }
+
   let health;
   try {
     // Ключ обовʼязковий: без нього місток віддає лише «я живий» і НЕ віддає
     // pluginConnected, через що перевірка нижче показувала «плагін не на
     // звʼязку» при реально підключеному плагіні.
     health = await (await fetch(BASE + '/health',
-      { headers: { 'x-bridge-token': token() } })).json();
+      { headers: { 'x-bridge-token': key } })).json();
   } catch {
     console.error('Місток не запущено. Виконай: node bridge.mjs');
     process.exit(1);

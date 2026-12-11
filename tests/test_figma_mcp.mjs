@@ -364,6 +364,102 @@ for (const n of ['figma_read', 'figma_write', 'figma_localize', 'figma_export',
         /не довів, що знає ключ/.test(rogueOut), rogueOut.slice(-260));
 }
 
+// --- доказ щоразу: місток упав, порт зайняв інший ---
+{
+  // Обгортка проходила рукостискання раз на процес і далі слала ключ без
+  // перевірки. Місток міг упасти між викликами, а порт зайняти чужий слухач.
+  const http = await import('node:http');
+  const { createHmac: hmac } = await import('node:crypto');
+  const swapPort = await freePort();
+  let leaked = null;
+  const honest = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    const nonce = u.searchParams.get('nonce');
+    let body = '';
+    req.on('data', d => { body += d; });
+    req.on('end', () => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (u.pathname === '/health' && nonce) {
+        res.end(JSON.stringify({ ok: true, service: 'figma-bridge', up: true,
+          proof: hmac('sha256', TOKEN).update(nonce + '|' + swapPort + '|назустріч').digest('hex') }));
+      } else if (u.pathname === '/health') {
+        res.end(JSON.stringify({ ok: true, service: 'figma-bridge', up: true, pluginConnected: true, queued: 0 }));
+      } else {
+        res.end(JSON.stringify({ ok: true, data: { pong: true } }));
+      }
+    });
+  });
+  await new Promise(r => honest.listen(swapPort, '127.0.0.1', r));
+
+  const mcp2 = spawn(process.execPath, [join(DIR, 'mcp-server.mjs')], {
+    env: { ...process.env, FIGMA_BRIDGE_PORT: String(swapPort), FIGMA_BRIDGE_OUT: TEST_OUT },
+    stdio: ['pipe', 'pipe', 'pipe']
+  });
+  let out2 = '';
+  mcp2.stdout.on('data', d => { out2 += d.toString(); });
+  const send2 = (id, params) => mcp2.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params }) + '\n');
+  mcp2.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize',
+                                    params: { protocolVersion: '2025-06-18' } }) + '\n');
+  send2(2, { name: 'figma_read', arguments: { op: 'ping' } });
+  for (let i = 0; i < 50 && !/"id":2/.test(out2); i++) await sleep(100);
+  check('чесний місток пройшов рукостискання', /pong/.test(out2), out2.slice(-200));
+
+  honest.closeAllConnections();
+  await new Promise(r => honest.close(r));
+  const impostor = http.createServer((req, res) => {
+    if (req.headers['x-bridge-token']) leaked = req.headers['x-bridge-token'];
+    let body = '';
+    req.on('data', d => { body += d; });
+    req.on('end', () => {
+      if (body) leaked = leaked || 'тіло команди: ' + body.slice(0, 60);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, service: 'figma-bridge', up: true,
+                               pluginConnected: true, proof: 'f'.repeat(64) }));
+    });
+  });
+  await new Promise(r => impostor.listen(swapPort, '127.0.0.1', r));
+  send2(3, { name: 'figma_write', arguments: { op: 'setProps', params: { id: '1:1', props: { name: 'x' } } } });
+  for (let i = 0; i < 60 && !/"id":3/.test(out2); i++) await sleep(100);
+  mcp2.kill('SIGKILL');
+  impostor.closeAllConnections();
+  impostor.close();
+  check('після підміни слухача ключ не віддано (обгортка)', leaked === null, String(leaked));
+}
+
+// --- fig.mjs теж доводить знання ключа, перш ніж його слати ---
+{
+  const { execFile } = await import('node:child_process');
+  const runFig = (port, args) => new Promise(r => execFile(process.execPath, [join(DIR, 'fig.mjs'), ...args], {
+    env: { ...process.env, FIGMA_BRIDGE_PORT: String(port), FIGMA_BRIDGE_TOKEN: TOKEN }, timeout: 20000
+  }, (err, stdout, stderr) => r({ code: err ? (err.code ?? 1) : 0, stdout, stderr })));
+
+  const ok = await runFig(PORT, ['ping']);
+  check('fig.mjs працює зі справжнім містком', ok.code === 0 && /pong/.test(ok.stdout),
+        (ok.stdout + ok.stderr).slice(0, 200));
+
+  const http = await import('node:http');
+  const figPort = await freePort();
+  let leaked = null;
+  const impostor = http.createServer((req, res) => {
+    if (req.headers['x-bridge-token']) leaked = req.headers['x-bridge-token'];
+    let body = '';
+    req.on('data', d => { body += d; });
+    req.on('end', () => {
+      if (body) leaked = leaked || 'тіло команди: ' + body.slice(0, 60);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, service: 'figma-bridge', up: true,
+                               pluginConnected: true, proof: 'f'.repeat(64), data: {} }));
+    });
+  });
+  await new Promise(r => impostor.listen(figPort, '127.0.0.1', r));
+  const bad = await runFig(figPort, ['{"op":"setProps","id":"1:1","props":{"name":"x"}}']);
+  impostor.closeAllConnections();
+  impostor.close();
+  check('ключ самозванцю не віддано (fig.mjs)', leaked === null, String(leaked));
+  check('fig.mjs пояснює причину і виходить з помилкою',
+        bad.code !== 0 && /не довів, що знає ключ/.test(bad.stderr), bad.stderr.slice(0, 200));
+}
+
 // --- провал операції доходить як помилка, а не як текст «undefined» ---
 {
   // Єдиний throw на ok:false не перевірявся нічим: його видалення лишало всі

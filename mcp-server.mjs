@@ -74,7 +74,6 @@ function knownDicts() {
 // вважала містком усе, що відповіло JSON-ом на /health, і віддавала ключ
 // разом із тілом команди першому, хто зайняв порт. Запобіжник був збудований
 // лише з одного боку каналу.
-let handshaken = false;
 async function proveBridge(timeoutMs = 1500) {
   const key = token();
   if (!key) throw new Error('Немає ключа містка: запусти bridge.mjs, він створить out/.bridge-token');
@@ -98,22 +97,16 @@ async function proveBridge(timeoutMs = 1500) {
     err.impostor = true;
     throw err;
   }
-  handshaken = true;
   // Доказ отримано — тепер можна питати повний стан із ключем.
   const res2 = await fetch(BASE + '/health', { headers: { 'x-bridge-token': key } });
   return res2.json();
 }
 
 async function health(timeoutMs = 1500) {
-  // Спершу доводимо одне одному знання ключа, і лише тоді ходимо з ним.
-  if (!handshaken) return proveBridge(timeoutMs);
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const res = await fetch(BASE + '/health',
-                            { signal: ctrl.signal, headers: { 'x-bridge-token': token() } });
-    return await res.json();
-  } finally { clearTimeout(t); }
+  // Доказ щоразу, а не раз на процес: між викликами місток міг упасти, а порт
+  // зайняти інший слухач, і тоді ключ поїхав би вже йому. Кожен запит із
+  // ключем (exec, result) іде після health(), тож перевірку проходить кожен.
+  return proveBridge(timeoutMs);
 }
 
 // Три кроки налаштування замість одного були головною причиною не відкривати
@@ -135,7 +128,6 @@ async function ensureBridge() {
 }
 
 async function startBridge() {
-  handshaken = false;
   let why = '';
   const child = spawn(process.execPath, [BRIDGE], { detached: true, stdio: ['ignore', 'ignore', 'pipe'] });
   // Причину падіння читаємо, а не ковтаємо: найчастіша з них — зайнятий порт,
