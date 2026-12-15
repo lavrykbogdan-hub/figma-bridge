@@ -2,6 +2,24 @@
   "name": "figma-bridge",
   "version": "2.0.0",
   "description": "Програмний доступ до відкритого файлу Figma: плагін, локальний місток і MCP-обгортка",
+  "keywords": [
+    "figma",
+    "figma-plugin",
+    "mcp",
+    "mcp-server",
+    "ai-agents",
+    "design-automation",
+    "localization"
+  ],
+  "author": "Bohdan Lavryk (https://github.com/lavrykbogdan-hub)",
+  "homepage": "https://github.com/lavrykbogdan-hub/figma-bridge#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lavrykbogdan-hub/figma-bridge.git"
+  },
+  "bugs": {
+    "url": "https://github.com/lavrykbogdan-hub/figma-bridge/issues"
+  },
   "type": "module",
   "main": "mcp-server.mjs",
   "bin": {
