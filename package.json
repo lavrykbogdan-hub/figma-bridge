@@ -33,7 +33,7 @@
     "reads": "node tests/bench_reads.mjs code.js замір"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "license": "MIT"
 }
